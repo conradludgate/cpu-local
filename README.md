@@ -2,7 +2,7 @@
 
 A Rust design experiment in making counters cheap to update and cheap to scrape.
 
-**Status** — Design only. The API below is a sketch. The first experiment is to compare a sparse radix trie with the exponential buckets used by [`thread_local`](https://docs.rs/thread_local/latest/src/thread_local/lib.rs.html).
+**Status** — Initial Linux prototype. The first experiment compares a sparse radix trie with the exponential buckets used by [`thread_local`](https://docs.rs/thread_local/latest/src/thread_local/lib.rs.html).
 
 ## Why shard by CPU?
 
@@ -10,7 +10,7 @@ Consider a service with 1,000 threads sharing 32 logical CPUs. A global request 
 
 There’s a cost. A thread can read CPU 7, get descheduled, and resume on CPU 12 while another thread updates slot 7. **A CPU ID is a placement hint. It confers no exclusive access.** Two relaxed loads followed by two stores can lose an increment. The portable counter uses a relaxed atomic read-modify-write.
 
-## Proposed API
+## API
 
 ```rust
 use cpu_local::CpuLocal;
@@ -25,13 +25,17 @@ struct Metrics {
 
 let metrics = CpuLocal::<CachePadded<Metrics>>::new();
 
-let local = metrics.get_or_default();
+let local = metrics.get_or_default()?;
 local.requests.fetch_add(1, Relaxed);
 
 let total: u64 = metrics.iter()
     .map(|m| m.requests.load(Relaxed))
     .sum();
+assert_eq!(total, 1);
+Ok::<(), std::io::Error>(())
 ```
+
+On Linux, `get_or_init` and `get_or_default` use `sched_getcpu()` and propagate errors. Other platforms return `Unsupported`. Use `get_or_init_at` for explicit IDs on any platform with 64-bit atomics. The prototype uses 64-entry leaves and an append-only list above ID 4095. Lookup in that list is linear in the number of distinct high IDs.
 
 Group counters updated together so they share a lookup, a directory and padding. With one worker per CPU, this may save more memory than changing the shard selector.
 

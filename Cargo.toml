@@ -1,0 +1,12 @@
+[package]
+name = "cpu-local"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nix = { version = "0.31", features = ["sched"] }
+
+[dev-dependencies]
+crossbeam-utils = "0.8"
+thread_local = "1.1"
