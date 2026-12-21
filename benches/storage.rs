@@ -42,6 +42,7 @@ fn measure<T: Table>(name: &str, case: &str, ids: &[u32]) {
     let rss = before
         .zip(rss_bytes())
         .map(|(a, b)| b.saturating_sub(a) / 32);
+    let allocations = bytes.allocations / 32;
     let retained = size_of::<T>() + (bytes.bytes_allocated - bytes.bytes_deallocated) / 32;
     let table = &tables[0];
     let start = Instant::now();
@@ -58,7 +59,7 @@ fn measure<T: Table>(name: &str, case: &str, ids: &[u32]) {
     }
     let scrape = start.elapsed().as_secs_f64() * 1e9 / 10000.;
     println!(
-        "{name},{case},{first},{update:.2},{scrape:.2},{retained},{}",
+        "{name},{case},{first},{update:.2},{scrape:.2},{retained},{allocations},{}",
         rss.map(|x| x.to_string()).unwrap_or_default()
     );
 }
@@ -83,7 +84,7 @@ fn grouping() {
 
 fn main() {
     let cases = ["0-7", "0-63", "1020-1023", "4095", "overflow"];
-    let layouts = ["exp", "radix16", "radix64", "linear64"];
+    let layouts = ["exp", "radix16", "radix64", "boxed64", "linear64"];
     if let Ok(layout) = std::env::var("CPU_LOCAL_LAYOUT") {
         let case = std::env::var("CPU_LOCAL_CASE").unwrap();
         let ids: Vec<_> = match case.as_str() {
@@ -98,12 +99,15 @@ fn main() {
             "exp" => measure::<Exponential>(&layout, &case, &ids),
             "radix16" => measure::<Radix16>(&layout, &case, &ids),
             "radix64" => measure::<Radix64>(&layout, &case, &ids),
+            "boxed64" => measure::<Boxed64>(&layout, &case, &ids),
             "linear64" => measure::<Linear64>(&layout, &case, &ids),
             _ => unreachable!(),
         }
         return;
     }
-    println!("layout,ids,first_touch_ns,update_ns,scrape_ns,retained_bytes,rss_delta_bytes");
+    println!(
+        "layout,ids,first_touch_ns,update_ns,scrape_ns,retained_bytes,allocations,rss_delta_bytes"
+    );
     for case in cases {
         for layout in layouts {
             let status = Command::new(std::env::current_exe().unwrap())

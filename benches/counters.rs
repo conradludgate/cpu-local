@@ -221,6 +221,7 @@ mod linux {
             bench!("exp", PerCpu(Exponential::default()));
             bench!("radix16", PerCpu(Radix16::default()));
             bench!("radix64", PerCpu(Radix64::default()));
+            bench!("boxed64", PerCpu(Boxed64::default()));
             bench!("linear64", PerCpu(Linear64::default()));
         }
     }

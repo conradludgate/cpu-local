@@ -71,3 +71,48 @@ the linear scan won at 59 ns versus 181 ns. These are medians of three
 runs. The linear variant maintains the same bitmap on initialization
 so that only the scan strategy changes. All layouts share the linear
 overflow list for IDs above 4095.
+
+## CPU selection and slot allocation
+
+Compare `cargo bench --bench counters` with
+`cargo bench --bench counters --features glibc-rseq` on x86-64 GNU/Linux
+with glibc 2.35 or later. Run the second command with
+`GLIBC_TUNABLES=glibc.pthread.rseq=0` to exercise the fallback on glibc
+builds that honour the tunable. The selector reads the current thread's
+CPU hint on every update. It never caches an ID across calls.
+
+The `boxed64` case uses `CpuLocal<Box<CachePadded<AtomicU64>>>`. Only
+the pointers and their initialization state are reserved up front in
+each leaf. Use `cargo bench --bench storage` to compare the heap costs.
+The following numbers include the table itself and requested live heap
+bytes. The allocation counts cover the heap only.
+
+| CPU IDs | Inline bytes | Boxed bytes | Inline allocations | Boxed allocations |
+| --- | ---: | ---: | ---: | ---: |
+| 4095 | 17,560 | 2,208 | 1 | 2 |
+| 1020–1023 | 17,560 | 2,592 | 1 | 5 |
+| 0–7 | 17,560 | 3,104 | 1 | 9 |
+| 0–63 | 17,560 | 10,272 | 1 | 65 |
+
+For four sparse IDs, the median per-table RSS delta fell from 20,736
+to 5,120 bytes. For 64 dense IDs it only fell from 21,120 to 20,352.
+Allocator overhead, alignment and page rounding matter when each slot
+gets a separate allocation.
+
+On the same Zen 5 host with glibc 2.42, four runs per build in alternating
+order (`MS=120`) gave the following medians. The first two throughput
+columns have no scraper. The last two use 192 workers on 12 logical CPUs
+with periodic scrapes. Each rate is millions of updates per second.
+
+| Layout and selector | 1 writer | 12 writers | 192 writers | Scrape p99, ns |
+| --- | ---: | ---: | ---: | ---: |
+| Inline, default | 184 | 1,381 | 1,615 | 817 |
+| Inline, glibc-rseq | 233 | 1,756 | 2,084 | 807 |
+| Boxed, default | 184 | 1,379 | 1,600 | 1,428 |
+| Boxed, glibc-rseq | 233 | 1,742 | 2,070 | 1,473 |
+| Fixed 64, default build | 256 | 1,937 | 2,227 | 817 |
+
+Reading the CPU ID inline improved update throughput by 27% with 12
+writers. Boxing had little effect on warmed updates here, but made the
+periodic scrape substantially slower. Use inline storage for frequent
+scrapes and consider boxing large values when most slots will stay empty.

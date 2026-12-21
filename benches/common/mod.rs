@@ -28,6 +28,18 @@ impl Table for Radix64 {
     }
 }
 
+pub type Boxed64 = CpuLocal<Box<Counter>>;
+
+impl Table for Boxed64 {
+    fn slot(&self, cpu: u32) -> &Counter {
+        self.get_or_init_at(cpu, Box::default)
+    }
+
+    fn sum(&self) -> u64 {
+        self.iter().map(|x| x.load(Relaxed)).sum()
+    }
+}
+
 pub struct Radix16 {
     root: Leaf<Box<Leaf<Box<Leaf<Counter, 16>>, 16>>, 16>,
     overflow: Overflow<Counter>,
