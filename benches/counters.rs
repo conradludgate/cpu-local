@@ -63,13 +63,24 @@ mod linux {
         }
     }
 
-    struct Fixed<const N: usize>([Counter; N]);
+    struct Fixed<const N: usize, const CPU: bool = false>([Counter; N]);
 
-    impl<const N: usize> Metric for Fixed<N> {
+    impl<const N: usize, const CPU: bool> Default for Fixed<N, CPU> {
+        fn default() -> Self {
+            Self(std::array::from_fn(|_| Counter::default()))
+        }
+    }
+
+    impl<const N: usize, const CPU: bool> Metric for Fixed<N, CPU> {
         fn increment(&self) {
             static NEXT: AtomicUsize = AtomicUsize::new(0);
             thread_local! { static ID: usize = NEXT.fetch_add(1, Relaxed); }
-            self.0[ID.with(|id| *id % N)].fetch_add(1, Relaxed);
+            let key = if CPU {
+                cpu_local::current_cpu().unwrap() as usize
+            } else {
+                ID.with(|id| *id)
+            };
+            self.0[key % N].fetch_add(1, Relaxed);
         }
         fn total(&self) -> u64 {
             self.0.iter().map(|c| c.load(Relaxed)).sum()
@@ -188,6 +199,8 @@ mod linux {
             .filter(|&i| mask.is_set(i).unwrap())
             .collect();
         let n = available.len().min(12);
+        let flat = std::env::args().any(|arg| arg == "--flat");
+        let reverse = std::env::args().any(|arg| arg == "--reverse");
         let duration =
             Duration::from_millis(std::env::var("MS").map_or(200, |v| v.parse().unwrap()));
         println!("metric,workers,pinned_cpus,scrape,mops,samples,p50_ns,p99_ns");
@@ -203,21 +216,32 @@ mod linux {
         ] {
             let cpus = &available[..width];
             macro_rules! bench {
-                ($name:literal, $metric:expr) => {
+                ($name:expr, $metric:expr) => {
                     measure($name, $metric, workers, cpus, scrape, duration)
                 };
+            }
+            if flat {
+                macro_rules! compare {
+                    ($n:literal) => {
+                        if reverse {
+                            bench!(concat!("cpu", $n), Fixed::<$n, true>::default());
+                            bench!(concat!("tls", $n), Fixed::<$n>::default());
+                        } else {
+                            bench!(concat!("tls", $n), Fixed::<$n>::default());
+                            bench!(concat!("cpu", $n), Fixed::<$n, true>::default());
+                        }
+                    };
+                }
+                compare!(4);
+                compare!(16);
+                compare!(64);
+                continue;
             }
             bench!("global", Counter::default());
             bench!("thread", PerThread::<false>(ThreadLocal::new()));
             bench!("thread-rmw", PerThread::<true>(ThreadLocal::new()));
-            bench!(
-                "fixed64",
-                Fixed::<64>(std::array::from_fn(|_| Counter::default()))
-            );
-            bench!(
-                "fixed128",
-                Fixed::<128>(std::array::from_fn(|_| Counter::default()))
-            );
+            bench!("fixed64", Fixed::<64>::default());
+            bench!("fixed128", Fixed::<128>::default());
             bench!("exp", PerCpu(Exponential::default()));
             bench!("radix16", PerCpu(Radix16::default()));
             bench!("radix64", PerCpu(Radix64::default()));

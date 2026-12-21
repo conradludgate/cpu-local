@@ -116,3 +116,54 @@ Reading the CPU ID inline improved update throughput by 27% with 12
 writers. Boxing had little effect on warmed updates here, but made the
 periodic scrape substantially slower. Use inline storage for frequent
 scrapes and consider boxing large values when most slots will stay empty.
+
+## Flat CPU and TLS sharding
+
+Run `cargo bench --bench counters -- --flat` for a matched comparison.
+Pass `--reverse` after `--flat` to put the CPU selector first in each
+pair. Set `RUSTFLAGS="--cfg cpu_local_glibc_rseq"` for inline selection
+on supported hosts.
+
+Both variants use a fixed array of 4, 16 or 64 cache-padded counters.
+Both increment with relaxed `fetch_add` and scrape the entire array.
+The only difference is the key used for `shards[key % N]`.
+
+- TLS assigns each thread a consecutive ID on first use. Two workers
+  that run simultaneously can collide when their IDs differ by N.
+- CPU selection reads the logical CPU ID on each increment. Workers
+  time-sharing the same CPU can reuse its counter. Distinct CPUs can
+  still collide, and a worker can migrate after reading its ID.
+
+The following rates are millions of increments per second on the same
+Zen 5 host. Medians cover six passes per build, alternating the build
+and selector order, with 150 ms per case. Workers used CPUs 0–11
+round-robin. The 12-worker case ran without scrapes, and the 48- and
+192-worker cases used a periodic scraper on CPU 23. Each TLS number
+comes from the same binary as the CPU number beside it.
+
+| Workers | Shards | TLS | CPU default | TLS in rseq build | CPU rseq |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 12 | 4 | 340 | 265 | 342 | 343 |
+| 12 | 16 | 1,939 | 1,496 | 1,936 | 1,937 |
+| 12 | 64 | 1,940 | 1,495 | 1,938 | 1,939 |
+| 48 | 4 | 384 | 260 | 371 | 330 |
+| 48 | 16 | 1,293 | 1,407 | 1,287 | 1,810 |
+| 48 | 64 | 1,921 | 1,488 | 1,940 | 1,926 |
+| 192 | 4 | 485 | 328 | 486 | 430 |
+| 192 | 16 | 1,572 | 1,754 | 1,568 | 2,301 |
+| 192 | 64 | 2,171 | 1,754 | 2,187 | 2,296 |
+
+With 16 shards, inline CPU selection won all six paired runs at both
+48 and 192 workers. At 192 workers, median scrape p99 fell from 832 ns
+to 601 ns. Four shards forced CPUs in different L3 groups to share
+counters. TLS won all six oversubscribed pairs with that budget.
+
+### Sparse CPU IDs
+
+On this host, `taskset -c 0-3,16-19` selects eight distinct physical
+cores. With eight pinned workers and no scrapes, CPU IDs 0 and 16 both
+map to shard 0 for N = 16, and similarly for the other three pairs.
+Only four shards were active. Across six 100 ms passes, CPU rseq reached
+401 M/s versus 1,481 M/s for TLS. At 64 shards the same comparison
+was 1,480 versus 1,482 M/s. Counting the allowed CPUs alone cannot
+predict the collisions introduced by taking the ID modulo N.
