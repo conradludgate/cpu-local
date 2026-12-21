@@ -18,7 +18,7 @@
 #![deny(unsafe_code)]
 
 #[cfg(all(
-    feature = "glibc-rseq",
+    cpu_local_glibc_rseq,
     target_os = "linux",
     target_env = "gnu",
     target_arch = "x86_64",
@@ -34,13 +34,13 @@ use storage::{Leaf, Overflow};
 
 /// The calling thread's current logical CPU, which can change immediately.
 ///
-/// The optional `glibc-rseq` feature requires glibc 2.35 or newer on x86-64
+/// The `cpu_local_glibc_rseq` cfg requires glibc 2.35 or newer on x86-64
 /// Linux GNU. If registration is unavailable, this uses `sched_getcpu()`.
 #[cfg(target_os = "linux")]
 #[inline]
 pub fn current_cpu() -> io::Result<u32> {
     #[cfg(all(
-        feature = "glibc-rseq",
+        cpu_local_glibc_rseq,
         target_env = "gnu",
         target_arch = "x86_64",
         target_pointer_width = "64"

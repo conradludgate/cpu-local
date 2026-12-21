@@ -75,7 +75,7 @@ overflow list for IDs above 4095.
 ## CPU selection and slot allocation
 
 Compare `cargo bench --bench counters` with
-`cargo bench --bench counters --features glibc-rseq` on x86-64 GNU/Linux
+`RUSTFLAGS="--cfg cpu_local_glibc_rseq" cargo bench --bench counters` on x86-64 GNU/Linux
 with glibc 2.35 or later. Run the second command with
 `GLIBC_TUNABLES=glibc.pthread.rseq=0` to exercise the fallback on glibc
 builds that honour the tunable. The selector reads the current thread's
@@ -107,9 +107,9 @@ with periodic scrapes. Each rate is millions of updates per second.
 | Layout and selector | 1 writer | 12 writers | 192 writers | Scrape p99, ns |
 | --- | ---: | ---: | ---: | ---: |
 | Inline, default | 184 | 1,381 | 1,615 | 817 |
-| Inline, glibc-rseq | 233 | 1,756 | 2,084 | 807 |
+| Inline, glibc rseq | 233 | 1,756 | 2,084 | 807 |
 | Boxed, default | 184 | 1,379 | 1,600 | 1,428 |
-| Boxed, glibc-rseq | 233 | 1,742 | 2,070 | 1,473 |
+| Boxed, glibc rseq | 233 | 1,742 | 2,070 | 1,473 |
 | Fixed 64, default build | 256 | 1,937 | 2,227 | 817 |
 
 Reading the CPU ID inline improved update throughput by 27% with 12

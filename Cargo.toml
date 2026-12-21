@@ -4,8 +4,8 @@ version = "0.0.0"
 edition = "2024"
 publish = false
 
-[features]
-glibc-rseq = []
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(cpu_local_glibc_rseq)'] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nix = { version = "0.31", features = ["sched"] }

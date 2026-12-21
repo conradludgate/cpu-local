@@ -37,7 +37,7 @@ Ok::<(), std::io::Error>(())
 
 On Linux, `get_or_init` and `get_or_default` default to `sched_getcpu()` and propagate errors. Other platforms return `Unsupported`. Use `get_or_init_at` for explicit IDs on any platform with 64-bit atomics. The prototype uses 64-entry leaves and an append-only list above ID 4095. Lookup in that list is linear in the number of distinct high IDs.
 
-The optional `glibc-rseq` feature reads the CPU ID from [glibc’s restartable sequences area](https://sourceware.org/glibc/manual/2.44/html_node/Restartable-Sequences.html) on x86-64 Linux with the GNU ABI. It requires glibc 2.35 or later at link time and runtime. If registration is disabled or the ID is invalid, it falls back to `sched_getcpu()`. Other targets keep their default behaviour. This uses one inline assembly load and leaves registration to glibc. All updates still require synchronization.
+Building with `RUSTFLAGS="--cfg cpu_local_glibc_rseq"` reads the CPU ID from [glibc’s restartable sequences area](https://sourceware.org/glibc/manual/2.44/html_node/Restartable-Sequences.html) on x86-64 Linux with the GNU ABI. It requires glibc 2.35 or later at link time and runtime. If registration is disabled or the ID is invalid, it falls back to `sched_getcpu()`. Other targets keep their default behaviour. This uses one inline assembly load and leaves registration to glibc. All updates still require synchronization.
 
 Group counters updated together so they share a lookup, a directory and padding. With one worker per CPU, this may save more memory than changing the shard selector.
 
