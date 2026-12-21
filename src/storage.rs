@@ -5,7 +5,7 @@ use std::sync::{
 
 pub(crate) struct Leaf<T, const N: usize> {
     present: AtomicU64,
-    slots: [OnceLock<T>; N],
+    pub(crate) slots: [OnceLock<T>; N],
 }
 
 impl<T, const N: usize> Leaf<T, N> {

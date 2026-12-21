@@ -10,3 +10,12 @@ nix = { version = "0.31", features = ["sched"] }
 [dev-dependencies]
 crossbeam-utils = "0.8"
 thread_local = "1.1"
+stats_alloc = "0.1"
+
+[[bench]]
+name = "counters"
+harness = false
+
+[[bench]]
+name = "storage"
+harness = false

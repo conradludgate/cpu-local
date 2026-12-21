@@ -101,3 +101,9 @@ Measure the **whole increment**, including selection and the dependent load. A l
 2. Vary thread count, affinity, sparse IDs and scrape frequency. Separate first touch from warmed-up updates. Record throughput, scrape time, allocated bytes and resident memory.
 3. Force two writers onto the same slot, race initialisation with iteration, and simulate CPU removal and return. Check totals after joining writers. Include IDs 63, 64, 4095, 4096 and a large sparse ID.
 4. Compare a directory per metric with a directory per metrics group. If fixed sharding wins at the same memory budget, keep it as the simple default.
+
+## Running the experiments
+
+On Linux, run `cargo bench --bench counters` for concurrent updates and scrapes,
+and `cargo bench --bench storage` for synthetic CPU IDs, first touch and memory.
+See [initial measurements and methodology](BENCHMARKS.md).
