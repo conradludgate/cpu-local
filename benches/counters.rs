@@ -4,6 +4,7 @@
 #[cfg(target_os = "linux")]
 mod common;
 #[cfg(target_os = "linux")]
+#[path = "../src/topology.rs"]
 mod topology;
 
 #[cfg(not(target_os = "linux"))]
@@ -98,7 +99,7 @@ mod linux {
         fn new(topology: Option<&Topology>) -> Self {
             let mut shards: Box<[_]> = (0..CpuSet::count()).map(|i| (i % N) as u16).collect();
             if let Some(topology) = topology {
-                topology.distribute(&mut shards, N);
+                topology.distribute(N, |cpu, id| shards[cpu] = id.try_into().unwrap());
             }
             Self {
                 shards,
@@ -241,13 +242,18 @@ mod linux {
     }
 
     fn compare_topology(available: &[usize], duration: Duration, reverse: bool) {
-        let topology = Topology::detect(available);
-        let cores = topology.primary_cpus();
+        let topology = Topology::detect(available).unwrap();
+        let mut cores: Vec<_> = topology
+            .domains
+            .values()
+            .flat_map(|cores| cores.values().map(|ids| ids[0]))
+            .collect();
+        cores.sort_unstable();
         let n = cores.len();
         let len = available.last().unwrap() + 1;
         for budget in [3, 6, 12] {
             let mut map = vec![0; len];
-            topology.distribute(&mut map, budget);
+            topology.distribute(budget, |cpu, id| map[cpu] = id);
             eprintln!(
                 "{budget} shards for {available:?}: {:?}",
                 available.iter().map(|&i| map[i]).collect::<Vec<_>>()

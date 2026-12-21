@@ -170,7 +170,8 @@ predict the collisions introduced by taking the ID modulo N.
 
 ## L3-aware sharding
 
-Run on Linux with up to three unified L3 domains in the affinity mask.
+Run on Linux with unified L3 caches visible in sysfs. When the budget is
+smaller than the number of domains, whole domains share shards.
 
 ```sh
 MS=120 cargo bench --bench counters -- --topology
@@ -178,7 +179,7 @@ MS=120 RUSTFLAGS='--cfg cpu_local_glibc_rseq' cargo bench --bench counters -- --
 ```
 
 The benchmark groups allowed CPUs by L3 sharing set and SMT sibling set
-from sysfs at startup. Each L3 gets a disjoint range of shards proportional
+from sysfs at startup. With enough shards, each L3 gets a disjoint range proportional
 to its physical core count, with a minimum of one. Cores cycle through
 that range and SMT siblings share a shard. On this Ryzen AI 9 HX 470,
 four cores share one L3 and eight share the other. A budget of six gives
