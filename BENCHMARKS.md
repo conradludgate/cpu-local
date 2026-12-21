@@ -167,3 +167,59 @@ Only four shards were active. Across six 100 ms passes, CPU rseq reached
 401 M/s versus 1,481 M/s for TLS. At 64 shards the same comparison
 was 1,480 versus 1,482 M/s. Counting the allowed CPUs alone cannot
 predict the collisions introduced by taking the ID modulo N.
+
+## L3-aware sharding
+
+Run on Linux with up to three unified L3 domains in the affinity mask.
+
+```sh
+MS=120 cargo bench --bench counters -- --topology
+MS=120 RUSTFLAGS='--cfg cpu_local_glibc_rseq' cargo bench --bench counters -- --topology
+```
+
+The benchmark groups allowed CPUs by L3 sharing set and SMT sibling set
+from sysfs at startup. Each L3 gets a disjoint range of shards proportional
+to its physical core count, with a minimum of one. Cores cycle through
+that range and SMT siblings share a shard. On this Ryzen AI 9 HX 470,
+four cores share one L3 and eight share the other. A budget of six gives
+them two and four shards respectively. The machine has one NUMA node,
+so this experiment only measures cache locality within one socket.
+
+The lookup control uses the same CPU-indexed table as the L3 case,
+filled with `cpu % N`. Comparing those columns isolates placement.
+Direct modulo skips the table. TLS assigns a stable ID per worker and
+uses `id % N`. Each shard holds a padded atomic counter.
+
+Median throughput in millions of updates per second across six 120 ms
+runs with the glibc rseq cfg, alternating strategy order with `--reverse`.
+The 12 pinned CPUs are one per physical core. The 24 CPU case uses both
+SMT siblings. Oversubscribed cases scrape every millisecond.
+
+| Workers | Pinning | Shards | TLS | Direct modulo | Lookup modulo | L3 lookup |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 12 | 12 CPUs | 3 | 276 | 278 | 294 | 354 |
+| 12 | 12 CPUs | 6 | 620 | 595 | 587 | 680 |
+| 12 | 12 CPUs | 12 | 1,966 | 2,055 | 2,143 | 2,291 |
+| 24 | 24 CPUs | 6 | 445 | 330 | 340 | 441 |
+| 24 | 24 CPUs | 12 | 1,130 | 1,148 | 1,179 | 1,158 |
+| 48 | 12 CPUs | 6 | 571 | 524 | 551 | 668 |
+| 48 | Unpinned | 6 | 488 | 339 | 352 | 458 |
+| 192 | 12 CPUs | 6 | 581 | 530 | 557 | 673 |
+| 192 | 12 CPUs | 12 | 1,423 | 1,937 | 1,930 | 1,938 |
+
+With six shards, L3 placement beat the modulo table in every paired run,
+including continuous scraping with 12 writers. With 48 pinned writers
+the median scrape p99 increased from 802 to 1,132 ns. With the default
+CPU selector the same workload reached 535 M/s for L3, 441 M/s for
+the modulo table and 601 M/s for TLS.
+
+At 12 shards the tables are identical on this host, so their differences
+reflect run variability. With all 24 logical CPUs active, a separate flat
+array with one counter per logical CPU reached 2,984 M/s, about 2.6 times
+the throughput of sharing one counter per physical core.
+
+With `taskset -c 0-2,6-8`, six pinned writers and six shards, direct
+modulo used only three counters. L3 placement used all six and reached
+1,251 M/s versus 353 M/s for modulo and 1,250 M/s for TLS (six 75 ms
+rseq runs without scrapes). Dense CPU numbering alone would resolve
+these collisions.

@@ -3,6 +3,8 @@
 
 #[cfg(target_os = "linux")]
 mod common;
+#[cfg(target_os = "linux")]
+mod topology;
 
 #[cfg(not(target_os = "linux"))]
 fn main() {
@@ -16,7 +18,7 @@ fn main() {
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use super::common::*;
+    use super::{common::*, topology::Topology};
     use nix::{
         sched::{CpuSet, sched_getaffinity, sched_setaffinity},
         unistd::Pid,
@@ -81,6 +83,51 @@ mod linux {
                 ID.with(|id| *id)
             };
             self.0[key % N].fetch_add(1, Relaxed);
+        }
+        fn total(&self) -> u64 {
+            self.0.iter().map(|c| c.load(Relaxed)).sum()
+        }
+    }
+
+    struct Mapped<const N: usize> {
+        shards: Box<[u16]>,
+        counters: [Counter; N],
+    }
+
+    impl<const N: usize> Mapped<N> {
+        fn new(topology: Option<&Topology>) -> Self {
+            let mut shards: Box<[_]> = (0..CpuSet::count()).map(|i| (i % N) as u16).collect();
+            if let Some(topology) = topology {
+                topology.distribute(&mut shards, N);
+            }
+            Self {
+                shards,
+                counters: std::array::from_fn(|_| Counter::default()),
+            }
+        }
+    }
+
+    impl<const N: usize> Metric for Mapped<N> {
+        fn increment(&self) {
+            let cpu = cpu_local::current_cpu().unwrap() as usize;
+            let index = self
+                .shards
+                .get(cpu)
+                .map_or_else(|| cpu % N, |&id| id as usize);
+            self.counters[index].fetch_add(1, Relaxed);
+        }
+
+        fn total(&self) -> u64 {
+            self.counters.iter().map(|c| c.load(Relaxed)).sum()
+        }
+    }
+
+    struct Dedicated(Box<[Counter]>);
+
+    impl Metric for Dedicated {
+        fn increment(&self) {
+            let cpu = cpu_local::current_cpu().unwrap() as usize;
+            self.0[cpu].fetch_add(1, Relaxed);
         }
         fn total(&self) -> u64 {
             self.0.iter().map(|c| c.load(Relaxed)).sum()
@@ -193,6 +240,70 @@ mod linux {
         );
     }
 
+    fn compare_topology(available: &[usize], duration: Duration, reverse: bool) {
+        let topology = Topology::detect(available);
+        let cores = topology.primary_cpus();
+        let n = cores.len();
+        let len = available.last().unwrap() + 1;
+        for budget in [3, 6, 12] {
+            let mut map = vec![0; len];
+            topology.distribute(&mut map, budget);
+            eprintln!(
+                "{budget} shards for {available:?}: {:?}",
+                available.iter().map(|&i| map[i]).collect::<Vec<_>>()
+            );
+        }
+        for (workers, cpus, scrape) in [
+            (n, cores.as_slice(), "off"),
+            (n, cores.as_slice(), "busy"),
+            (available.len(), available, "off"),
+            (4 * n, cores.as_slice(), "periodic"),
+            (4 * n, &[][..], "periodic"),
+            (16 * n, cores.as_slice(), "periodic"),
+        ] {
+            // Reverse the entire suite on alternate runs to balance ordering.
+            macro_rules! case {
+                ($label:expr,$metric:expr) => {
+                    || measure($label, $metric, workers, cpus, scrape, duration)
+                };
+            }
+            macro_rules! compare {
+                ($n:literal) => {{
+                    let tls = case!(concat!("tls", $n), Fixed::<$n>::default());
+                    let cpu = case!(concat!("cpu", $n), Fixed::<$n, true>::default());
+                    let lookup = case!(concat!("lookup", $n), Mapped::<$n>::new(None));
+                    let local = case!(concat!("l3-", $n), Mapped::<$n>::new(Some(&topology)));
+                    if reverse {
+                        local();
+                        lookup();
+                        cpu();
+                        tls();
+                    } else {
+                        tls();
+                        cpu();
+                        lookup();
+                        local();
+                    }
+                }};
+            }
+            let dedicated = case!(
+                "dedicated",
+                Dedicated((0..len).map(|_| Counter::default()).collect())
+            );
+            if reverse {
+                dedicated();
+                compare!(12);
+                compare!(6);
+                compare!(3);
+            } else {
+                compare!(3);
+                compare!(6);
+                compare!(12);
+                dedicated();
+            }
+        }
+    }
+
     pub fn run() {
         let mask = sched_getaffinity(Pid::from_raw(0)).unwrap();
         let available: Vec<_> = (0..CpuSet::count())
@@ -204,6 +315,9 @@ mod linux {
         let duration =
             Duration::from_millis(std::env::var("MS").map_or(200, |v| v.parse().unwrap()));
         println!("metric,workers,pinned_cpus,scrape,mops,samples,p50_ns,p99_ns");
+        if std::env::args().any(|arg| arg == "--topology") {
+            return compare_topology(&available, duration, reverse);
+        }
         for (workers, width, scrape) in [
             (1, 1, "off"),
             (4, n.min(4), "off"),
