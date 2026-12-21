@@ -15,7 +15,17 @@
 //! # }
 //! # Ok::<(), std::io::Error>(())
 //! ```
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
+
+#[cfg(all(
+    feature = "glibc-rseq",
+    target_os = "linux",
+    target_env = "gnu",
+    target_arch = "x86_64",
+    target_pointer_width = "64"
+))]
+#[allow(unsafe_code)]
+mod rseq;
 
 mod storage;
 
@@ -24,10 +34,20 @@ use storage::{Leaf, Overflow};
 
 /// The calling thread's current logical CPU, which can change immediately.
 ///
-/// Returns [`io::ErrorKind::Unsupported`] outside Linux.
+/// The optional `glibc-rseq` feature requires glibc 2.35 or newer on x86-64
+/// Linux GNU. If registration is unavailable, this uses `sched_getcpu()`.
 #[cfg(target_os = "linux")]
 #[inline]
 pub fn current_cpu() -> io::Result<u32> {
+    #[cfg(all(
+        feature = "glibc-rseq",
+        target_env = "gnu",
+        target_arch = "x86_64",
+        target_pointer_width = "64"
+    ))]
+    if let Some(cpu) = rseq::current_cpu() {
+        return Ok(cpu);
+    }
     nix::sched::sched_getcpu()
         .map(|id| id as u32)
         .map_err(io::Error::from)

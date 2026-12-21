@@ -95,3 +95,31 @@ fn unpinned_writers() {
     });
     assert_eq!(table.iter().map(|c| c.load(Relaxed)).sum::<u64>(), 16000);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn follows_affinity_changes() {
+    use nix::sched::{CpuSet, sched_getaffinity, sched_setaffinity};
+    use nix::unistd::Pid;
+
+    // Keep the runner's affinity unchanged even if the assertions fail.
+    thread::spawn(|| {
+        let me = Pid::from_raw(0);
+        let allowed = sched_getaffinity(me).unwrap();
+        let ids: Vec<_> = (0..CpuSet::count())
+            .filter(|&id| allowed.is_set(id).unwrap())
+            .take(4)
+            .collect();
+        let table = CpuLocal::new();
+        for &id in ids.iter().chain(ids.iter().rev()) {
+            let mut mask = CpuSet::new();
+            mask.set(id).unwrap();
+            sched_setaffinity(me, &mask).unwrap();
+            assert_eq!(cpu_local::current_cpu().unwrap(), id as u32);
+            assert_eq!(*table.get_or_init(|| id).unwrap(), id);
+        }
+        assert_eq!(table.iter().count(), ids.len());
+    })
+    .join()
+    .unwrap();
+}
