@@ -10,6 +10,10 @@ as the number of writers increased, while preserving distinct CPU IDs.
 Run `cargo bench --bench counters` on Linux. Set `MS` to change the duration
 of each case, for example `MS=1000 cargo bench --bench counters`.
 
+The `sharded` row measures the public `Sharded<AtomicU64>` API with the
+current environment. For example, set `CPU_LOCAL_STRATEGY=cpu` and
+`CPU_LOCAL_SHARDS=8` to measure CPU selection with eight padded shards.
+
 These are medians of three runs on a Ryzen AI 9 HX 470 with rustc 1.99.1.
 Throughput includes shard selection and the increment. Scrape timing
 includes reading and summing the slots, without formatting or I/O.

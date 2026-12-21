@@ -1,4 +1,7 @@
-//! Lazily initialized, shared storage indexed by logical CPU.
+//! Shared storage for counters and other concurrent updates.
+//!
+//! Use [`Sharded`] for a fixed number of cache-padded values, or [`CpuLocal`]
+//! for lazily initialized storage indexed by logical CPU.
 //!
 //! A thread can migrate between selecting a slot and updating it. Use atomics
 //! or other synchronization even if there is only one worker per CPU.
@@ -27,7 +30,12 @@
 #[allow(unsafe_code)]
 mod rseq;
 
+mod sharded;
 mod storage;
+#[cfg(target_os = "linux")]
+mod topology;
+
+pub use sharded::{Sharded, ShardedBuilder, Strategy};
 
 use std::io;
 use storage::{Leaf, Overflow};

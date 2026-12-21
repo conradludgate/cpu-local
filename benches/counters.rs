@@ -20,6 +20,7 @@ fn main() {
 #[cfg(target_os = "linux")]
 mod linux {
     use super::{common::*, topology::Topology};
+    use cpu_local::Sharded;
     use nix::{
         sched::{CpuSet, sched_getaffinity, sched_setaffinity},
         unistd::Pid,
@@ -28,7 +29,7 @@ mod linux {
         hint::black_box,
         sync::{
             Barrier, OnceLock,
-            atomic::{AtomicUsize, Ordering::Relaxed},
+            atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed},
         },
         thread,
         time::{Duration, Instant},
@@ -46,6 +47,15 @@ mod linux {
         }
         fn total(&self) -> u64 {
             self.load(Relaxed)
+        }
+    }
+
+    impl Metric for Sharded<AtomicU64> {
+        fn increment(&self) {
+            self.get().fetch_add(1, Relaxed);
+        }
+        fn total(&self) -> u64 {
+            self.iter().map(|c| c.load(Relaxed)).sum()
         }
     }
 
@@ -358,6 +368,7 @@ mod linux {
                 continue;
             }
             bench!("global", Counter::default());
+            bench!("sharded", Sharded::new(AtomicU64::default).unwrap());
             bench!("thread", PerThread::<false>(ThreadLocal::new()));
             bench!("thread-rmw", PerThread::<true>(ThreadLocal::new()));
             bench!("fixed64", Fixed::<64>::default());

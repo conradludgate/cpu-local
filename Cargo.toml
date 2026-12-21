@@ -10,8 +10,10 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(cpu_local_glibc_rseq)'] }
 [target.'cfg(target_os = "linux")'.dependencies]
 nix = { version = "0.31", features = ["sched"] }
 
-[dev-dependencies]
+[dependencies]
 crossbeam-utils = "0.8"
+
+[dev-dependencies]
 thread_local = "1.1"
 stats_alloc = "0.1"
 

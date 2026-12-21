@@ -43,7 +43,36 @@ Group counters updated together so they share a lookup, a directory and padding.
 
 - Sharing the container across threads requires `T: Send + Sync`. A lookup returns a shared reference tied to the container. It stays valid after migration, though the next lookup may select a different slot.
 - Iteration visits initialised entries at most once. It may miss concurrent initialisations and samples counters at different instants. After all writers join, a scrape must include every completed increment, subject to integer overflow.
-- A strict CPU selector needs a fallible lookup on unsupported systems. A separate `Sharded<T, N>` can use a cached thread index as a fallback and allow collisions. With a fixed budget, it can also group shards by NUMA node.
+
+### Fixed sharding
+
+Use `Sharded<T>` when you need a total and want to bound storage independently of the number of writers. Each shard is cache-padded and initialized at construction. Multiple writers can select the same shard, so increments still need an atomic read-modify-write.
+
+```rust
+use cpu_local::{Sharded, Strategy};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+let requests = Sharded::builder()
+    .strategy(Strategy::Thread)
+    .shards(8)
+    .build(AtomicU64::default)?;
+
+requests.get().fetch_add(1, Relaxed);
+let total: u64 = requests.iter().map(|v| v.load(Relaxed)).sum();
+assert_eq!(total, 1);
+Ok::<(), std::io::Error>(())
+```
+
+`Sharded::new(AtomicU64::default)` reads both settings from the environment. Each explicit builder option overrides its corresponding setting. Configuration is fixed for the life of the instance.
+
+| Variable | Default | Values |
+| --- | --- | --- |
+| `CPU_LOCAL_STRATEGY` | `auto` | `auto` currently selects `thread`. Other choices are `cpu` and `topology`. |
+| `CPU_LOCAL_SHARDS` | `auto` | Available parallelism (fallback 1), a positive integer, or a multiplier such as `2x` applied to available parallelism. |
+
+Counts round up to the next power of two. For example, requesting five shards allocates eight. Use `shard_count()` and `strategy()` to inspect the resolved configuration. Invalid settings return an error before initialization.
+
+`thread` caches a thread index. `cpu` uses the current logical CPU ID. Both wrap indices modulo the shard count. `topology` reads Linux affinity and sysfs once per construction and keeps SMT siblings together. It allocates an additional lookup table through the highest allowed CPU ID. Discovery errors fail construction. A CPU outside that snapshot uses its ID modulo the count. Both CPU strategies fall back to the thread index if the current CPU is unavailable.
 
 ## How much does a sparse ID cost?
 
